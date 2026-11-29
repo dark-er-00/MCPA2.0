@@ -1,5 +1,13 @@
 # Projects card acceptance review
 
+## Database-backed project photos
+
+The application now supports persistent project photos through the [project photo migration](../supabase/migrations/202611290001_project_photos.sql). Apply it once after project construction and Office configuration, then deploy the matching PHP gateway and frontend. Existing projects can still be saved without an attachment.
+
+Admins can upload or replace a JPEG, PNG or WebP up to 5 MiB. Supabase Storage holds the bytes in the private `project-photos` bucket. PostgreSQL saves the object path with the project revision and history in one transaction. Admins and the assigned Engineer or Architect can request five-minute links to the current photo. Field access requires an active, non-Office project. Replacements and interrupted saves retain the old or unlinked objects privately.
+
+Run `node tests/auth.browser.cjs --project-photos` for the local database and browser round trip. The earlier preview review below documents the fixture that preceded this integration.
+
 ## Optional project photos — local acceptance
 
 The current cards use a full-width title, location, divider and assignee whenever the project has no usable photo. A linked image occupies the existing image column. A failed image switches the same button to the text layout. Both variants retain the stage, project ID, accessible name and keyboard behavior. Long values remain readable in Project Details.

@@ -163,7 +163,7 @@
       if (photo) {
         if (!window.MCPAProjectPhotoStore) throw projectError('Photo storage is unavailable. Clear the selected photo to save the other project details.');
         try { return await window.MCPAProjectPhotoStore.save(photo, args); }
-        catch (error) { throw projectError(error.message); }
+        catch (error) { if (error.code) throw error; throw projectError(error.message); }
       }
       const { data, error } = await client().rpc('mcpa_save_project', args);
       if (error) throw error;
@@ -295,11 +295,26 @@
     return '';
   }
 
+  // Cache only within this mounted project view. Re-sign before the five-minute expiry.
+  const signedPhotos = new Map();
+  function signedPhoto(path) {
+    const cached = signedPhotos.get(path);
+    if (cached && cached.expires > Date.now()) return cached.promise;
+    const promise = window.MCPAProjectPhotoStore.resolve(path).catch(error => {
+      signedPhotos.delete(path);
+      throw error;
+    });
+    signedPhotos.set(path, {promise, expires: Date.now() + 240000});
+    return promise;
+  }
+
   function projectCard(site) {
-    const photo = photoSource(site.project_photo_url);
+    const photo = site.project_photo_path ? '' : photoSource(site.project_photo_url);
+    const path = !demo && (context().role === 'admin' || isEngineer()) && window.MCPAProjectPhotoStore?.resolve && site.project_photo_path;
+    const source = path ? `data-project-photo="${escape(path)}"` : photo ? `src="${escape(photo)}"` : '';
     const id = escape(site.id);
-    return `<button type="button" class="card site-card${photo?'':' text-only'}" data-action="open-site" data-id="${id}" aria-label="View ${escape(site.name)}" aria-describedby="project-stage-${id} project-location-${id} project-person-${id}">
-      ${photo?`<span class="project-media"><img class="project-photo" src="${escape(photo)}" alt="Project photograph" loading="lazy" decoding="async"></span>`:''}
+    return `<button type="button" class="card site-card${source?'':' text-only'}" data-action="open-site" data-id="${id}" aria-label="View ${escape(site.name)}" aria-describedby="project-stage-${id} project-location-${id} project-person-${id}">
+      ${source?`<span class="project-media"><img class="project-photo" ${source} alt="Project photograph" loading="lazy" decoding="async"></span>`:''}
       <span class="project-card-info">${stageBadge(site.project_stage, id)}
         <span class="project-card-text"><span class="site-card-title">${escape(site.name)}</span><span class="project-location" id="project-location-${id}">${escape(site.location || 'Location not recorded')}</span><span class="eng" id="project-person-${id}">${escape(cardAssignee(site))}</span></span>
       </span></button>`;
@@ -327,6 +342,11 @@
     if (projects.length) {
       const start = (state.page - 1) * pageSize;
       list.innerHTML = projects.slice(start, start + pageSize).map(projectCard).join('');
+      for (const img of list.querySelectorAll('[data-project-photo]')) {
+        signedPhoto(img.dataset.projectPhoto).then(url => {
+          if (img.isConnected && !state.disposed) img.src = url;
+        }).catch(() => { if (img.isConnected) img.dispatchEvent(new Event('error')); });
+      }
     } else {
       const unassigned = !state.search && state.scope === 'mine';
       list.innerHTML = `<div class="card empty-state sites-full"><p class="t">${unassigned ? 'No projects assigned to you' : 'No matching projects'}</p>
@@ -447,7 +467,7 @@
     const legacy = site && !state.profiles.some(profile => profile.id === site.assigned_engineer_id);
     const linkedRole=state.profiles.find(profile=>profile.id===site?.assigned_engineer_id)?.role;
     const selectedRole=['engineer','architect'].includes(linkedRole)?linkedRole:'';
-    const currentPhoto = photoSource(site?.project_photo_url);
+    const currentPhoto = site?.project_photo_path ? '' : photoSource(site?.project_photo_url);
     state.dirty = false;
     openDialog(site ? 'Edit Project' : 'Add Project', `
       <form id="sites-form" data-id="${value('id')}">
@@ -495,7 +515,7 @@
         <div class="sites-dialog-actions"><button type="button" class="btn btn-secondary" data-action="close-dialog">Cancel</button><button type="submit" class="btn btn-primary">${site ? 'Save Changes' : 'Create Project'}</button></div>
       </form>`, true, 'edit');
     state.editOriginal = site ? structuredClone(site) : null;
-    configurePhotoPicker(currentPhoto);
+    configurePhotoPicker(currentPhoto, site?.project_photo_path);
     const profession=root.querySelector('#site-profession'),person=root.querySelector('#site-engineer');
     const filterPeople=reset=>{
       if(reset)person.value='';
@@ -510,11 +530,17 @@
     updateProgressPreview();
   }
 
-  function configurePhotoPicker(current) {
+  function configurePhotoPicker(current, path) {
     const picker = dialog.querySelector('#site-photo');
     const preview = dialog.querySelector('.site-photo-preview');
     const clear = dialog.querySelector('[data-clear-selection]');
     const status = dialog.querySelector('#site-photo-status');
+    if (path && window.MCPAProjectPhotoStore?.resolve) {
+      signedPhoto(path).then(url => {
+        current = url;
+        if (picker.isConnected && !picker.files.length) restore();
+      }).catch(() => { if (picker.isConnected && !picker.files.length) status.textContent = 'Current photo unavailable.'; });
+    }
     function restore() {
       picker.setCustomValidity('');
       preview.removeAttribute('src');

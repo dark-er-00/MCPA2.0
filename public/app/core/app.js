@@ -122,12 +122,16 @@ function loadModule(screenId, callback, route = screenId){
 }
 
 function ensureModuleCSS(mod, href){
-  if(document.querySelector('link[data-module="' + mod + '"]')) return;
+  const previous = document.querySelector('link[data-module="' + mod + '"]');
+  if (previous?.dataset.source === href) return;
+  previous?.remove();
   const link = document.createElement('link');
   link.rel = 'stylesheet';
   link.href = href + '?v=' + new Date().getTime();
   link.dataset.module = mod;
-  link.onload = link.onerror = () => { link.dataset.loaded = 'true'; };
+  link.dataset.source = href;
+  link.onload = () => { link.dataset.loaded = 'true'; };
+  link.onerror = () => { link.dataset.loaded = 'true'; delete link.dataset.source; };
   document.head.appendChild(link);
 }
 

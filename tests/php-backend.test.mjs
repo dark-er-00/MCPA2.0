@@ -272,6 +272,13 @@ test('private attachments survive multipart and binary transport; PHP rejects mi
   const signed=await request('/storage/v1/object/sign/equipment-photos/TOOL-001/fixture.png',{body:{expiresIn:60}});
   assert.equal(signed.status,200);
   assert.match((await signed.json()).signedURL,/token=fixture/);
+  const projectUpload=await transport.fetch(upstreamUrl+'/storage/v1/object/project-photos/site/photo.png',{method:'POST',headers:{authorization:'Bearer admin','x-upsert':'false'},body:form});
+  assert.equal(projectUpload.status,200,await projectUpload.clone().text());
+  assert.ok(requests.at(-1).bytes.includes(png));
+  const mismatchedPhoto=await request('/storage/v1/object/project-photos/site/photo.webp',{raw:true,headers:{'content-type':'image/png'},body:png});
+  assert.equal(mismatchedPhoto.status,400);
+  const projectSigned=await request('/storage/v1/object/sign/project-photos/site/photo.png',{body:{expiresIn:300}});
+  assert.equal(projectSigned.status,200);
   const removed=await request('/storage/v1/object/equipment-photos',{method:'DELETE',body:{prefixes:['TOOL-001/fixture.png']}});
   assert.equal(removed.status,200);
   const bad=await request('/storage/v1/object/equipment-photos/fixture.png',{raw:true,headers:{'content-type':'image/png'},body:'<?php echo "bad";'});

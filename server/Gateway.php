@@ -9,7 +9,7 @@ use stdClass;
 final class Gateway
 {
     public const MAX_BODY = 16 * 1024 * 1024;
-    private const BUCKETS = ['equipment-photos', 'purchase-receipts', 'mcpa-movement-evidence-v2', 'mcpa-profile-photos'];
+    private const BUCKETS = ['equipment-photos', 'project-photos', 'purchase-receipts', 'mcpa-movement-evidence-v2', 'mcpa-profile-photos'];
 
     public function __construct(private readonly Config $config, private readonly Upstream $upstream) {}
 
@@ -85,12 +85,14 @@ final class Gateway
                     }
                     $bytes = file_get_contents($file['tmp_name']);
                     self::validateAttachment($bytes, $file['type'], $limit, $storageMatch[1] === 'purchase-receipts');
+                    if ($storageMatch[1] === 'project-photos') self::validateProjectPhoto($bytes, $file['type'], $decoded);
                     $payload[$name] = new \CURLFile($file['tmp_name'], $file['type'], basename($file['name']));
                 }
                 // cURL supplies a fresh multipart boundary for PHP-parsed files.
                 unset($forward['content-type']);
             } else {
                 self::validateAttachment($body, $contentType, $limit, $storageMatch[1] === 'purchase-receipts');
+                if ($storageMatch[1] === 'project-photos') self::validateProjectPhoto($body, $contentType, $decoded);
             }
         }
         return $this->upstream->send($method, $route, $token, $payload, $forward);
@@ -123,6 +125,16 @@ final class Gateway
         $parts = parse_url($url);
         if (!$parts || !isset($parts['scheme'], $parts['host']) || isset($parts['user']) || isset($parts['pass'])) return '';
         return $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+    }
+
+    private static function validateProjectPhoto(string $bytes, string $type, string $path): void
+    {
+        $image = @getimagesizefromstring($bytes);
+        $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        if (!$image || $image[0] <= 0 || $image[1] <= 0 || $image['mime'] !== $type
+            || pathinfo($path, PATHINFO_EXTENSION) !== $extensions[$type]) {
+            throw new RequestError('Choose a valid JPEG, PNG or WebP project photo.');
+        }
     }
 
     public static function validateAttachment(string $bytes, string $declared, int $limit, bool $allowPdf): void

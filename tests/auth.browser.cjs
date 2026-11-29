@@ -22,6 +22,8 @@ let fixture,chrome,socket,passwordLogged=false;const errors=[],calls=[];
 const storedFiles=new Map(),signedFiles=new Map();
 const turnoverRun=process.argv.includes('--turnover-sync'),fixtureStreams=new Map(),fixtureEvents=new Set();
 const accountServiceRun=process.argv.includes('--functionality-audit');
+const attachmentsRun=process.argv.includes('--attachments');
+const projectPhotosRun=attachmentsRun||process.argv.includes('--project-photos');
 const sdk=`window.__syncTimers=new Map();const realInterval=window.setInterval,realClear=window.clearInterval;window.setInterval=(fn,ms,...args)=>{const id=realInterval(fn,ms,...args);if(ms===30000)__syncTimers.set(id,fn);return id;};window.clearInterval=id=>{__syncTimers.delete(id);realClear(id);};window.__tickSync=()=>__syncTimers.forEach(fn=>fn());window.__channels=new Set();
 window.supabase={createClient(){let listener;const session=()=>{const key=localStorage.getItem('fixture.account');return key?{user:{id:key},access_token:key}:null};const request=q=>window.__failReads&&q.rpc==='mcpa_movement_snapshot'?Promise.resolve({error:{code:'TEST'}}):fetch('/__db',{method:'POST',headers:{'Authorization':session()?.access_token||''},body:JSON.stringify(q)}).then(r=>r.json()).then(result=>{if(window.__legacyAvailability&&q.rpc==='mcpa_movement_snapshot'&&result.data){delete result.data.inventoryAvailabilityVersion;delete result.data.inventoryVerificationRevision;for(const tool of result.data.tools){delete tool.movementLock;delete tool.recordedStatus;}}return result;});window.__authEvent=event=>listener?.(event,session());window.__expire=()=>{localStorage.removeItem('fixture.account');listener?.('SIGNED_OUT',null)};return {
  channel(){const c={tables:[],on(_type,filter,fn){this.tables.push(filter.table);this.notify=fn;return this},subscribe(){return this}};__channels.add(c);return c;},removeChannel(c){__channels.delete(c);return Promise.resolve();},
@@ -84,7 +86,7 @@ const server=http.createServer(async(req,res)=>{
     if(q.storage==='upload'){
      const bucket=(await fixture.db.query('select * from storage.buckets where id=$1',[q.bucket])).rows[0];
      if(!bucket||q.size>Number(bucket.file_size_limit)||!bucket.allowed_mime_types.includes(q.type)||q.options?.upsert)throw new Error('Invalid isolated upload');
-     if(process.argv.includes('--combined-integration'))await fixture.query(actor,'insert into storage.objects(bucket_id,name,metadata) values($1,$2,$3)',[q.bucket,q.name,JSON.stringify({mimetype:q.type,size:q.size})]);else await fixture.query(actor,'insert into storage.objects(bucket_id,name) values($1,$2)',[q.bucket,q.name]);
+     if(attachmentsRun||process.argv.includes('--combined-integration'))await fixture.query(actor,'insert into storage.objects(bucket_id,name,metadata) values($1,$2,$3)',[q.bucket,q.name,JSON.stringify({mimetype:q.type,size:q.size})]);else await fixture.query(actor,'insert into storage.objects(bucket_id,name) values($1,$2)',[q.bucket,q.name]);
      storedFiles.set(q.bucket+'/'+q.name,{bytes:Buffer.from(q.body,'base64'),type:q.type});data={path:q.name};
     }else if(q.storage==='remove'){
      for(const name of q.names){const rows=(await fixture.query(actor,'delete from storage.objects where bucket_id=$1 and name=$2 returning name',[q.bucket,name])).rows;if(rows.length)storedFiles.delete(q.bucket+'/'+name);}data=[];
@@ -140,7 +142,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  if(process.argv.includes('--recipient-ux')||uiReview||uiPreview||adminPdf)await require('./project-construction-fixture.cjs').upgrade(fixture);
  if(process.argv.includes('--functionality-audit'))await require('./functionality-audit-v2/fixture.cjs').upgrade(fixture);
  if(!process.argv.includes('--combined-integration')){
- if(process.argv.includes('--project-construction') || process.argv.includes('--admin-equipment-summary'))await require('./project-construction-fixture.cjs').upgrade(fixture);
+ if(projectPhotosRun || process.argv.includes('--project-construction') || process.argv.includes('--admin-equipment-summary'))await require('./project-construction-fixture.cjs').upgrade(fixture);
  console.log('Browser fixture ready; isolated local database');
  // Compose each fixture dependency once, then install Office returns after the
  // existing optional-purpose patch to reproduce the already-deployed SQL order.
@@ -151,7 +153,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  if(process.argv.includes('--terminology')||process.argv.includes('--header-notifications')||process.argv.includes('--pdf-reports')||process.argv.includes('--engineer-ux')||process.argv.includes('--navigation')||process.argv.includes('--inventory-availability')||process.argv.length===2)fixtureMigrations.add('202610100006_monitoring.sql');
  fixtureMigrations.add('202610120003_optional_request_purpose.sql');
  fixtureMigrations.add('202610150001_inventory_availability.sql');
- if(process.argv.includes('--feature-completion')||process.argv.includes('--global-search')||process.argv.includes('--equipment-fixes')||process.argv.includes('--consumables-upgrade')){
+ if(projectPhotosRun||process.argv.includes('--feature-completion')||process.argv.includes('--global-search')||process.argv.includes('--equipment-fixes')||process.argv.includes('--consumables-upgrade')){
   await fixture.db.exec(`create schema storage;create table storage.buckets(id text primary key,name text not null,public boolean default false,file_size_limit bigint,allowed_mime_types text[]);
    create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text references storage.buckets(id),name text not null,unique(bucket_id,name));
    alter table storage.objects enable row level security;alter table storage.buckets enable row level security;grant usage on schema storage to authenticated,anon;grant select,insert,update,delete on storage.objects to authenticated,anon;
@@ -165,8 +167,18 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  }
  for(const file of [...fixtureMigrations].sort())await fixture.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
  await require('./office-return-fixture.cjs').configure(fixture);
+ if(projectPhotosRun) await fixture.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/202611290001_project_photos.sql'),'utf8'));
  await fixture.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/202610120004_equipment_office_default.sql'),'utf8'));
  await fixture.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/202610200001_verified_request_inventory.sql'),'utf8'));
+ if(attachmentsRun){
+  await fixture.db.exec("alter table storage.objects add column metadata jsonb default '{}'::jsonb");
+  await require('./consumables-upgrade-fixture.cjs').upgrade(fixture);
+  await require('./equipment-import-fixture.cjs').upgrade(fixture);
+  for(const file of ['migrations/202610250001_quantity_material_requests.sql','migrations/202610250002_custody_lifecycle.sql',
+   'migrations/202610250003_quantity_custody_integration.sql','migrations/202610250004_read_rpc_authorization.sql',
+   'migrations/202611030001_transfer_recipient_acceptance.sql','drafts/admin-pdf/02-profile-pictures.sql'])
+   await fixture.db.exec(fs.readFileSync(path.join(root,'supabase',file),'utf8'));
+ }
  if(process.argv.includes('--consumables-upgrade')){
   await require('./consumables-upgrade-fixture.cjs').createSample(fixture);
   await require('./consumables-upgrade-fixture.cjs').upgrade(fixture);
@@ -221,6 +233,13 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  }
  console.log('Local Chrome ready; external HTTPS blocked');
  const base=`http://127.0.0.1:${server.address().port}`;
+ if(projectPhotosRun){
+  await command('Page.navigate',{url:base+'/index.html'});
+  await login('admin'); await wait("MCPAAuth.profile?.role==='admin'");
+  await require('./project-photos.browser-checks.cjs').verify({fixture,evaluate,command,wait,click,fill,go});
+  if(attachmentsRun) await require('./attachments.browser-checks.cjs').verify({fixture,evaluate,command,wait,click,fill,submit,go,login,logout});
+  assert.deepEqual(errors,[],'No uncaught browser errors');return;
+ }
  if(uiResilience){await require('./ui-resilience.browser-checks.cjs').verify({fixture,evaluate,command,wait,click,fill,submit,go,login,logout,base,calls,shot,artifactDirectory:profile});assert.deepEqual(errors,[],'No uncaught browser errors');return;}
  if(adminPdf){await require('./admin-pdf.browser-checks.cjs').verify({fixture,evaluate,command,wait,click,fill,submit,go,login,logout,base,calls,shot,artifactDirectory:profile});assert.deepEqual(errors,[],'No uncaught browser errors');return;}
  if(process.argv.includes('--inventory-availability')){await command('Page.navigate',{url:base+'/index.html'});await login('admin');await wait("MCPAAuth.profile?.role==='admin'");await require('./inventory-availability.browser-checks.cjs').verify({fixture,evaluate,command,wait,click,fill,go,login,logout,shot});assert.deepEqual(errors,[],'No uncaught browser errors');return;}
@@ -296,7 +315,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   assert.deepEqual(errors,[],'No uncaught browser errors');return;
  }
  if(process.argv.includes('--equipment-fixes')){
-  await require('./equipment-fixes.browser-checks.cjs').verify({fixture,evaluate,command,wait,click,fill,submit,go,shot,base,artifactDirectory:profile});
+  await require('./equipment-fixes.browser-checks.cjs').verify({fixture,evaluate,command,wait,click,fill,submit,go,login,logout,shot,base,artifactDirectory:profile});
   assert.deepEqual(errors,[],'No uncaught browser errors');return;
  }
  if(process.argv.includes('--asset-interface')){

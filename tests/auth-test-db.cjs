@@ -49,6 +49,11 @@ async function authDatabase({accountManagement=true,engineerPortal=false,missing
     Object.assign(allowed,{
       mcpa_import_equipment:['p_operation_id','p_rows'],
       mcpa_save_project:['p_id','p_version','p_operation_id','p_patch','p_reason'],
+      mcpa_prepare_project_photo:['p_id','p_operation_id','p_extension'],
+      mcpa_my_profile_picture:[], mcpa_set_my_profile_picture:['p_object_name'],
+      mcpa_b_snapshot:[], mcpa_b_lookup:['p_reference','p_intent'],
+      mcpa_b_action:['p_action','p_payload','p_operation_id'],
+      mcpa_b_evidence_action:['p_action','p_payload','p_operation_id'],
       mcpa_add_site_update:['p_project_id','p_operation_id','p_type','p_description','p_work_area','p_correction_of'],
       consumables_save_item:['p_id','p_version','p_name','p_unit','p_minimum','p_opening',...(Object.hasOwn(args,'p_category')?['p_category','p_specification','p_item_code']:[])],
       consumables_adjust_stock:['p_operation_id','p_item_id','p_version','p_kind','p_quantity','p_note'],

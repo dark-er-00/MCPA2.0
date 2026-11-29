@@ -1,12 +1,15 @@
 // Local PostgreSQL and file bytes only. External HTTPS remains blocked.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-exports.verify=async({fixture:f,evaluate,command,wait,click,fill,submit,go,shot,base,artifactDirectory})=>{
+exports.verify=async({fixture:f,evaluate,command,wait,click,fill,submit,go,login,logout,shot,base,artifactDirectory})=>{
  let checks=0;const ok=(value,label)=>{assert.ok(value,label);checks++;};
  const viewport=async(width,height=width<800?852:1000)=>{await command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<800});await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');};
  const selectFile=()=>evaluate(`(async()=>{const canvas=document.createElement('canvas');canvas.width=240;canvas.height=160;const c=canvas.getContext('2d');c.fillStyle='#66532b';c.fillRect(0,0,240,160);c.fillStyle='#efc32f';c.fillRect(30,65,180,30);c.fillStyle='#1b211c';c.fillRect(160,95,25,50);const blob=await new Promise(r=>canvas.toBlob(r,'image/png'));const transfer=new DataTransfer();transfer.items.add(new File([blob],'isolated-equipment.png',{type:'image/png'}));const input=document.querySelector('#equipmentPhoto');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
  const openNew=async name=>{await go('masterlist');await wait('document.querySelector("#openAddEquipment")');await click('#openAddEquipment');await fill('#equipmentType',name);await fill('#equipmentCategory','Power Tools');await fill('#trackingType','Individual');};
  // The actual missing-column state: the optional field is absent in PostgreSQL.
+ await logout();await login('sky');await wait("MCPAAuth.profile?.role==='engineer'");await go('masterlist');
+ await logout();await login('admin');await wait("MCPAAuth.profile?.role==='admin'");
  await viewport(1440);await openNew('No photo compatibility fixture');
+ ok(await evaluate("document.querySelector('link[data-module=masterlist]').href.includes('/admin/masterlist/')"),'Account switch loads the admin equipment stylesheet');
  await evaluate('document.querySelector("#equipmentForm").requestSubmit();document.querySelector("#equipmentForm").requestSubmit()');
  await wait('document.querySelector("#equipmentModal").style.display==="none"');
  const plain=(await f.db.query("select * from equipment where name='No photo compatibility fixture'")).rows;
@@ -40,8 +43,16 @@ exports.verify=async({fixture:f,evaluate,command,wait,click,fill,submit,go,shot,
  for(const width of [1440,393])for(const dark of [true,false]){
   await viewport(width);await evaluate('applyTheme('+dark+',false)');
   ok(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'Details fit viewport '+width);
+  const preview = await evaluate(`(() => {
+    const image = document.querySelector('.equipment-profile-photo img');
+    const frame = image.closest('figure').getBoundingClientRect();
+    const rect = image.getBoundingClientRect();
+    return {width: rect.width, height: rect.height, frameWidth: frame.width, fit: getComputedStyle(image).objectFit};
+  })()`);
+  ok(preview.width >= preview.frameWidth - 3 && preview.width > 240 && preview.height > 140 && preview.fit === 'contain', 'Full equipment photo fills the detail frame at '+width);
   const colors=await evaluate(`(()=>{const style=e=>getComputedStyle(e),cards=[...document.querySelectorAll('#profileContent .card')];return {cards:cards.map(c=>style(c).backgroundColor),qr:style(document.querySelector('#qrContainerProfile')).backgroundColor,timeline:style(document.querySelector('.timeline')).color,text:style(document.querySelector('#profileContent')).color,quiet:style(document.querySelector('#qrContainerProfile')).paddingTop};})()`);
-  ok(colors.cards.length===3&&colors.cards.every(c=>c===(dark?'rgb(23, 23, 21)':'rgb(255, 255, 255)')),'All detail card surfaces match '+(dark?'dark':'light'));
+  const surface = await evaluate("(()=>{const swatch=document.createElement('span');swatch.style.background='var(--surface)';document.body.append(swatch);const color=getComputedStyle(swatch).backgroundColor;swatch.remove();return color;})()");
+  ok(colors.cards.length===3&&colors.cards.every(c=>c===surface),'All detail card surfaces match '+(dark?'dark':'light'));
   ok(colors.qr==='rgb(255, 255, 255)'&&colors.quiet==='12px','QR white quiet zone preserved');
   ok(colors.timeline===colors.text,'Movement history inherits readable theme foreground');
   ok(await evaluate('getComputedStyle(document.querySelector(".tl-item"),"::before").borderTopColor!=="rgba(0, 0, 0, 0)"'),'Gold timeline indicators preserved');
@@ -70,7 +81,21 @@ exports.verify=async({fixture:f,evaluate,command,wait,click,fill,submit,go,shot,
  await viewport(1440);await shot('equipment-add-desktop',true);
  for(const width of [320,375,390,393,430,768]){
   await viewport(width);await evaluate('applyTheme(true,false)');
-  ok(await evaluate(`(()=>{const d=document.querySelector('#equipmentModal'),b=d.querySelector('.equipment-form-body'),r=d.getBoundingClientRect(),buttons=[d.querySelector('#closeEquipmentModal'),d.querySelector('#modalSubmitBtn'),d.querySelector('#cancelEquipmentModal')];return d.open&&r.top>=0&&r.bottom<=innerHeight&&d.scrollWidth<=d.clientWidth+1&&buttons.every(e=>{const q=e.getBoundingClientRect();return q.top>=r.top&&q.bottom<=r.bottom&&q.height>=44})&&getComputedStyle(document.documentElement).overflow==='hidden'&&b.scrollHeight>b.clientHeight;})()`),'Single scrolling body and reachable actions at '+width);
+  const layout = await evaluate(`(() => {
+    const modal = document.querySelector('#equipmentModal'), body = modal.querySelector('.equipment-form-body');
+    const frame = modal.getBoundingClientRect();
+    const buttons = ['#closeEquipmentModal','#modalSubmitBtn','#cancelEquipmentModal'].map(id => {
+      const bounds = modal.querySelector(id).getBoundingClientRect();
+      return {id, top:bounds.top, bottom:bounds.bottom, height:bounds.height};
+    });
+    return {open:modal.open, top:frame.top, bottom:frame.bottom, height:innerHeight,
+      overflow:modal.scrollWidth-modal.clientWidth, locked:getComputedStyle(document.documentElement).overflow,
+      scrollHeight:body.scrollHeight, clientHeight:body.clientHeight, buttons};
+  })()`);
+  ok(layout.open && layout.top >= 0 && layout.bottom <= layout.height && layout.overflow <= 1 &&
+    layout.locked === 'hidden' && layout.scrollHeight > layout.clientHeight &&
+    layout.buttons.every(b => b.top >= layout.top && b.bottom <= layout.bottom && b.height >= 44),
+    'Single scrolling body and reachable actions at '+width+' '+JSON.stringify(layout));
   await evaluate('document.querySelector(".equipment-form-body").scrollTop=100000');
   ok(await evaluate('(()=>{const b=document.querySelector(".equipment-form-body");return b.scrollTop+b.clientHeight>=b.scrollHeight-2})()'),'Bottom reachable at '+width);
   await shot('equipment-add-'+width,true);
