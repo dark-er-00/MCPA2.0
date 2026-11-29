@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
+const {read: readFixtureFile} = require('./project-construction-fixture.cjs');
 
 exports.verify = async ({fixture, evaluate, command, wait, click, fill, go}) => {
   const {actors} = fixture;
@@ -8,7 +9,7 @@ exports.verify = async ({fixture, evaluate, command, wait, click, fill, go}) => 
     await evaluate(`(async () => {
       const bytes = await (await fetch('/assets/images/login-slideshow/' + ${JSON.stringify(filename)})).blob();
       const files = new DataTransfer();
-      files.items.add(new File([bytes], ${JSON.stringify(filename)}, {type: 'image/webp'}));
+      files.items.add(new File([bytes], ${JSON.stringify(filename)}, {type: bytes.type}));
       const picker = document.querySelector('#site-photo');
       picker.files = files.files;
       picker.dispatchEvent(new Event('change', {bubbles:true}));
@@ -20,7 +21,31 @@ exports.verify = async ({fixture, evaluate, command, wait, click, fill, go}) => 
   const read = async () => (await fixture.query(actors.admin, 'select * from sites where name=$1', [name])).rows;
   const canRead = async (actor, path) => (await fixture.query(actor,
     "select name from storage.objects where bucket_id='project-photos' and name=$1", [path])).rows.length === 1;
+  const legacy = (await fixture.query(actors.admin, `insert into sites(name,location,assigned_engineer)
+    values('Legacy photo fixture','Fixture location','Existing engineer') returning id,project_version`)).rows[0];
   await go('sites');
+  const legacyCard = `.site-card[data-id="${legacy.id}"]`;
+  await wait(`document.querySelector('${legacyCard}')`);
+  await click(legacyCard);
+  await wait("document.querySelector('#screen-site-detail.active') && !MCPANavigation.restoring");
+  await click('[data-action=edit-site]');
+  assert.equal(await evaluate("document.querySelector('#site-engineer').value"), 'legacy');
+  await choose('project-1.png');
+  await save();
+  await wait("document.querySelector('#sites-form-error').textContent.includes('project photos migration')");
+  assert.equal(await evaluate("document.querySelector('#site-photo').files[0]?.name"), 'project-1.png');
+  assert.equal((await fixture.query(actors.admin,'select project_version from sites where id=$1',[legacy.id])).rows[0].project_version, legacy.project_version);
+  // Install the missing migration in this disposable database with the dialog still open.
+  await fixture.db.exec(readFixtureFile('supabase/migrations/202611290001_project_photos.sql'));
+  await save(); await saved();
+  const row = (await fixture.query(actors.admin,'select assigned_engineer,assigned_engineer_id,project_photo_path from sites where id=$1',[legacy.id])).rows[0];
+  assert.equal(row.assigned_engineer, 'Existing engineer');
+  assert.equal(row.assigned_engineer_id, null);
+  assert.ok(row.project_photo_path.startsWith(legacy.id + '/') && row.project_photo_path.endsWith('.png'));
+  await go('sites');
+  await command('Page.reload');
+  await wait(`document.querySelector('${legacyCard} img')?.naturalWidth>0`);
+  console.log('PASS missing photo migration, PNG retry from the same edit form, existing assignment preserved and photo reloaded');
   await wait("document.querySelector('.site-card')");
   await click('#screen-sites [data-action=add-site]');
   await fill('#site-name', name);

@@ -167,7 +167,6 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  }
  for(const file of [...fixtureMigrations].sort())await fixture.db.exec(fs.readFileSync(path.join(root,'supabase/migrations',file),'utf8'));
  await require('./office-return-fixture.cjs').configure(fixture);
- if(projectPhotosRun) await fixture.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/202611290001_project_photos.sql'),'utf8'));
  await fixture.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/202610120004_equipment_office_default.sql'),'utf8'));
  await fixture.db.exec(fs.readFileSync(path.join(root,'supabase/migrations/202610200001_verified_request_inventory.sql'),'utf8'));
  if(attachmentsRun){

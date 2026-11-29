@@ -82,6 +82,9 @@
     const code = /^[A-Z0-9]{5,12}$/.test(error.code || '') ? error.code : 'UNKNOWN';
     console.warn('[Projects] Request failed', {operation, code});
     if (['42P01', '42703', '42883', 'PGRST200', 'PGRST202', 'PGRST204', 'PGRST205'].includes(code)) {
+      if (operation === 'save' && /\b(mcpa_prepare_project_photo|project_photo_path|project_photo_uploads)\b/i.test(error.message || '')) {
+        return 'Project photo storage needs a database update. Ask your database administrator to apply the project photos migration, then retry. Your selected photo is still in the form.';
+      }
       return 'Projects needs a database configuration update. Contact your administrator, then retry.';
     }
     if (error.code === '23505') return 'A project with this name already exists. Please use a different name.';
